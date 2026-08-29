@@ -1,0 +1,32 @@
+# yt-qmd configuration
+# Copy to ~/.config/ytqmd/config.toml (`ytqmd init`) and edit.
+# data_root is where YOUR transcripts live. This repo never ships a corpus.
+
+data_root = "~/yt-qmd-corpus"
+
+[fetch]
+sub_langs = "en.*"
+sub_format = "vtt"
+sleep_requests = 1
+out_template = "transcripts/%(id)s"
+marker_interval = 40
+
+[qmd]
+version_min = "2.8.3"
+
+# path is RELATIVE to data_root and should point at the markdown folder.
+# Layout per collection:
+#   <data_root>/<collection>/transcripts/       raw *.vtt
+#   <data_root>/<collection>/transcripts_md/    converted *.md
+#   <data_root>/<collection>/video_index.txt    id|date|duration|title
+# exclude=true → qmd queries MUST pass -c <name>
+
+[collections.example]
+name = "example"
+description = "Example YouTube channel transcripts. Replace this block."
+path = "example/transcripts_md"
+videos = 0
+exclude = true
+
+[context]
+example = "Transcripts from an example YouTube channel."

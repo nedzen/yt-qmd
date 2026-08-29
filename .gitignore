@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.env_local
+.DS_Store
+
+# Internal planning — not part of the public project
+OPENSOURCE_PLAN.md
+
+# Local corpus data — personal, never committed
+transcripts/
+transcripts_md/
+video_index.txt
+fetch_log.txt
+*_err.log
+*.m4a
+*.vtt
+!tests/fixtures/*.vtt
+
+# Local config is personal; ship only the example
+config.toml
+!examples/config.example.toml
+!src/ytqmd/config.example.toml

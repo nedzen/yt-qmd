@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-qmd"
+version = "1.0.0"
+description = "Fetch YouTube transcripts with yt-dlp, convert VTT captions to markdown, and retrieve them with qmd hybrid search."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+  { name = "Marius Nedelcu", email = "nedzen.11@gmail.com" },
+]
+keywords = [
+  "youtube",
+  "transcripts",
+  "captions",
+  "subtitles",
+  "vtt",
+  "yt-dlp",
+  "qmd",
+  "rag",
+  "hybrid-search",
+  "markdown",
+  "hermes",
+  "agent-skill",
+  "cli",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Video",
+  "Topic :: Text Processing :: Indexing",
+]
+dependencies = [
+  "tomli>=2.0.0; python_version < '3.11'",
+  "tomli_w>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/nedzen/yt-qmd"
+Repository = "https://github.com/nedzen/yt-qmd"
+Issues = "https://github.com/nedzen/yt-qmd/issues"
+
+[project.scripts]
+ytqmd = "ytqmd.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ytqmd = ["config.example.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
