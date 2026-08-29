@@ -194,14 +194,18 @@ def fetch_channel(
             print(listing.stderr.strip())
         return results
 
-    for line in listing.stdout.splitlines():
-        info = parse_print_line(line)
-        if info is None:
-            continue
+    rows = [parse_print_line(line) for line in listing.stdout.splitlines()]
+    playlist = [info for info in rows if info is not None]
+    total = len(playlist)
+    print(f"Channel listing: {total} videos", flush=True)
+
+    for i, info in enumerate(playlist, 1):
         existing = find_caption_vtt(out_dir, info.video_id)
         if existing is not None:
+            print(f"[{i}/{total}] skip {info.video_id} — {info.title}", flush=True)
             results.append(info)
             continue
+        print(f"[{i}/{total}] fetch {info.video_id} — {info.title}", flush=True)
         fetched = fetch_single(
             f"https://youtu.be/{info.video_id}",
             out_dir,
@@ -212,6 +216,8 @@ def fetch_channel(
             if (not fetched.title or fetched.title == fetched.video_id) and info.title:
                 fetched.title = info.title
             results.append(fetched)
+        else:
+            print(f"[{i}/{total}] FAIL {info.video_id}", flush=True)
         if sleep_seconds:
             time.sleep(sleep_seconds)
 

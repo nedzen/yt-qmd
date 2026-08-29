@@ -94,16 +94,17 @@ def _cmd_install_skill(args: argparse.Namespace) -> int:
         "",
         "## Retrieval",
         "",
-        "Always scope with `--collection` / `-c`. Excluded collections are invisible to unscoped `qmd query`.",
+        "Always scope with `--collection` / `-c`. Excluded collections are invisible to unscoped queries.",
+        "Do **not** paste the user sentence into bare `qmd query \"...\"`. Author a structured document:",
         "",
         "```bash",
-        "ytqmd query --collection <name> \"your search\" --n 5",
-        "qmd query \"your search\" -c <name> -n 5",
-        "qmd query \"your search\" -c <name> -n 5 --no-rerank   # faster",
-        "qmd search \"keyword\" -c <name> -n 5                  # BM25 only",
+        "qmd query $'intent: ...\\nlex: ...\\nvec: ...\\nhyde: ...' -c <name> -n 5",
+        "ytqmd query -C <name> --intent \"...\" --lex \"...\" --vec \"...\" --hyde \"...\"",
+        "qmd search '\"exact phrase\"' -c <name> -n 5   # BM25; names, titles, rare words",
         "```",
         "",
-        "Every `youtu.be` link in answers must keep `?t=` from the `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` marker.",
+        "Then `qmd get 'qmd://<collection>/<id>.md:<line>:40'` around each hit. Cite docid + line numbers.",
+        "Every `youtu.be` link must keep `?t=` from `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]`.",
         "Video ids are case-sensitive — copy them exactly.",
         "",
         "## Configuration",
@@ -222,16 +223,26 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_query(args: argparse.Namespace) -> int:
-    """Query a qmd collection."""
+    """Query a qmd collection (structured intent/lex/vec/hyde when given)."""
     name = _resolve_collection(args)
     if not name:
         print("Error: --collection is required", file=sys.stderr)
         return 1
-    if not args.query:
-        print("Error: query text is required", file=sys.stderr)
+    if not args.query and not (args.intent or args.lex or args.vec or args.hyde):
+        print("Error: query text or --intent/--lex/--vec/--hyde is required", file=sys.stderr)
         return 1
     try:
-        results = query(name, args.query, args.n, no_rerank=args.no_rerank)
+        results = query(
+            name,
+            args.query,
+            args.n,
+            no_rerank=args.no_rerank,
+            explain=args.explain,
+            intent=args.intent,
+            lex=args.lex,
+            vec=args.vec,
+            hyde=args.hyde,
+        )
     except QmdNotFound as e:
         print(e, file=sys.stderr)
         return 1
@@ -292,11 +303,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("verify", help="Run doctor/scanner")
     p.set_defaults(func=_cmd_verify)
 
-    p = sub.add_parser("query", help="Query a qmd collection")
+    p = sub.add_parser("query", help="Query a qmd collection (prefer structured fields)")
     p.add_argument("--collection", "-C", required=True)
-    p.add_argument("query", nargs="?", default="")
-    p.add_argument("--n", type=int, default=10)
+    p.add_argument("query", nargs="?", default="",
+                   help="Plain text or a full intent:/lex:/vec:/hyde: document")
+    p.add_argument("--n", type=int, default=5)
     p.add_argument("--no-rerank", action="store_true")
+    p.add_argument("--explain", action="store_true", help="Include qmd ranking traces")
+    p.add_argument("--intent", default="", help="What to find and what to avoid")
+    p.add_argument("--lex", default="", help="Exact terms, titles, rare words")
+    p.add_argument("--vec", default="", help="Natural-language paraphrase")
+    p.add_argument("--hyde", default="", help="Hypothetical document that would match")
     p.set_defaults(func=_cmd_query)
 
     p = sub.add_parser("list", help="List collections from config")

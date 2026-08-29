@@ -56,8 +56,13 @@ ytqmd convert --collection demo
 ytqmd ingest --collection demo
 
 # 5. Retrieve (always pass --collection / qmd -c)
-ytqmd query --collection demo "your search"
-qmd query "your search" -c demo -n 5
+# Prefer a structured query document over a bare sentence:
+ytqmd query -C demo --intent "what they said about pricing, not ads" \
+  --lex "price offer guarantee" \
+  --vec "how to raise prices without losing customers"
+qmd query $'intent: ...\nlex: ...\nvec: ...\nhyde: ...' -c demo -n 5
+qmd search '"exact phrase"' -c demo -n 5
+qmd get 'qmd://demo/<videoid>.md:<line>:40'
 
 # 6. Corpus health
 ytqmd verify
@@ -86,7 +91,7 @@ Config drives the skill table: `ytqmd install-skill` regenerates `SKILL.md` from
 | `ytqmd fetch URL -C NAME [--channel]` | Download captions only (no video) |
 | `ytqmd convert [-C] NAME` | VTT → markdown |
 | `ytqmd ingest [-C] NAME` | Convert + `qmd collection add` + embed |
-| `ytqmd query -C NAME "…"` | Hybrid search one collection |
+| `ytqmd query -C NAME --intent … --lex … --vec …` | Structured qmd query (preferred) |
 | `ytqmd verify` | Counts, missing MD, broken deep-links |
 | `ytqmd list` | Collections from config |
 

@@ -39,14 +39,29 @@ Collection names and paths live in `~/.config/ytqmd/config.toml`. List them with
 
 Collections are usually **excluded** from default qmd queries. Always pass `-c`.
 
+Do **not** paste the user's sentence into bare `qmd query "..."`. You are a better expander than qmd's built-in model. Author a structured document:
+
+- `intent:` what to find **and what to avoid**
+- `lex:` exact terms, titles, names, rare phrases
+- `vec:` paraphrase in source-like wording
+- `hyde:` the transcript chunk that would answer the question
+
 ```bash
-ytqmd query --collection <name> "<search>" --n 5
-qmd query "<search>" -c <name> -n 5
-qmd query "<search>" -c <name> -n 5 --no-rerank   # faster, no LLM rerank
-qmd search "<keyword>" -c <name> -n 5             # BM25 only
+qmd query $'intent: Hormozi on constructing a grand slam offer, not gym anecdotes.\nlex: grand slam offer price guarantee risk reversal\nvec: how to make an offer so good people feel stupid saying no\nhyde: A talk where Hormozi walks through value, price, and guarantee.' -c alex-hormozi -n 5
+
+ytqmd query -C alex-hormozi --intent "..." --lex "..." --vec "..." --hyde "..."
+
+qmd search '"grand slam offer"' -c alex-hormozi -n 5   # BM25 for exact phrases
 ```
 
-Then fetch full sources with `qmd get 'qmd://<collection>/<videoid>.md:<line>:<count>'`.
+Then retrieve a window around each hit (never `sed`/`head`):
+
+```bash
+qmd get 'qmd://alex-hormozi/<videoid>.md:<line>:40'
+qmd multi-get '#abc123,#def456' --format md
+```
+
+Cite `#docid` and line numbers. Use the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` **above** the quoted lines.
 
 ## Answer rules
 

@@ -57,10 +57,9 @@ def include_video(name: str, video_id: str) -> subprocess.CompletedProcess:
 def set_context(name: str, description: str, path: Optional[str] = None) -> subprocess.CompletedProcess:
     """Attach a human-written summary used for query expansion.
 
-    `qmd context add [path] "text"`. Prefer the collection directory path when
-    known; fall back to the collection URL.
+    qmd 2.8: `qmd context add qmd://<collection> "text"`
     """
-    target = path or f"qmd://{name}/"
+    target = f"qmd://{name}"
     return _qmd(["context", "add", target, description])
 
 
@@ -92,11 +91,57 @@ def list_collections() -> List[str]:
     return names
 
 
-def query(name: str, query_text: str, n: int = 10, no_rerank: bool = False) -> str:
-    """Run a hybrid query against one collection (`-c` is required for excluded corpora)."""
-    args: List[str] = ["query", query_text, "-c", name, "-n", str(n)]
+def structured_query(
+    intent: str = "",
+    lex: str = "",
+    vec: str = "",
+    hyde: str = "",
+) -> str:
+    """Build a qmd 2.x query document. Agents should author these fields, not the expander."""
+    lines: List[str] = []
+    if intent:
+        lines.append(f"intent: {intent}")
+    if lex:
+        lines.append(f"lex: {lex}")
+    if vec:
+        lines.append(f"vec: {vec}")
+    if hyde:
+        lines.append(f"hyde: {hyde}")
+    return "\n".join(lines)
+
+
+def query(
+    name: str,
+    query_text: str,
+    n: int = 10,
+    no_rerank: bool = False,
+    explain: bool = False,
+    fmt: str = "",
+    intent: str = "",
+    lex: str = "",
+    vec: str = "",
+    hyde: str = "",
+) -> str:
+    """Hybrid query one collection. Prefer a structured document over a bare string."""
+    raw = (query_text or "").strip()
+    structured = bool(intent or lex or vec or hyde)
+    already_doc = raw.startswith("intent:") or raw.startswith("lex:") or "\nvec:" in raw
+    if structured:
+        doc = structured_query(
+            intent=intent or ("" if already_doc else raw),
+            lex=lex,
+            vec=vec or ("" if already_doc or intent else raw),
+            hyde=hyde,
+        )
+    else:
+        doc = raw
+    args: List[str] = ["query", doc, "-c", name, "-n", str(n)]
     if no_rerank:
         args.append("--no-rerank")
+    if explain:
+        args.append("--explain")
+    if fmt:
+        args.extend(["--format", fmt])
     result = _qmd(args)
     if result.returncode != 0:
         return (result.stderr or result.stdout or "qmd query failed").strip()
