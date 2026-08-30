@@ -20,7 +20,18 @@ from typing import Optional
 
 from ytqmd.config import Config, load, init, DEFAULT_CONFIG_PATH
 from ytqmd.convert import convert_dir
-from ytqmd.fetch import fetch_single, fetch_channel, write_index, append_index
+from ytqmd.fetch import (
+    ensure_collection,
+    fetch_single,
+    fetch_channel,
+    append_index,
+    is_channel_url,
+    count_caption_videos,
+    normalize_ymd,
+    FetchReport,
+    VideoInfo,
+)
+import re
 from ytqmd.ingest import add_video, add_channel, update_collection
 from ytqmd.qmd import QmdNotFound, query
 from ytqmd.verify import verify_collection, Report
@@ -47,6 +58,17 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_install_skill(args: argparse.Namespace) -> int:
     """Generate SKILL.md from config and install to a skills directory."""
     cfg = load(args.config)
+    try:
+        path = write_skill(cfg, args.target)
+    except OSError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"Installed SKILL.md to {path}")
+    return 0
+
+
+def write_skill(cfg: Config, target: Optional[str] = None) -> Path:
+    """Generate SKILL.md from config and install to a skills directory."""
 
     coll_names = ", ".join(c.name for c in cfg.collections()) or "your collections"
     lines = [
@@ -77,89 +99,198 @@ def _cmd_install_skill(args: argparse.Namespace) -> int:
         lines.append("")
 
     lines.extend([
-        "## Ingest (scrape → markdown → index)",
+        "## Add data (gated)",
+        "",
+        "Do **not** run fetch → convert → ingest in one shot. Stop after fetch and show the report.",
+        "",
+        "### Channel or playlist URL",
+        "",
+        "Ask **before** fetching: all videos, one year (`--year 2026`), a date window (`--after` / `--before`), or newest N (`--limit`). Channel fetch **requires** one of these flags.",
         "",
         "```bash",
-        "# One video",
-        "ytqmd fetch https://youtu.be/<VIDEO_ID> --collection <name>",
-        "ytqmd convert --collection <name>",
+        "ytqmd fetch https://www.youtube.com/@handle/videos --year 2026",
+        "ytqmd fetch https://www.youtube.com/@handle/videos --all",
+        "ytqmd fetch https://www.youtube.com/@handle/videos --limit 20",
+        "```",
         "",
-        "# Whole channel or playlist",
-        "ytqmd fetch https://www.youtube.com/@handle/videos --collection <name> --channel",
-        "ytqmd convert --collection <name>",
+        "### After fetch",
         "",
-        "# Convert + register/embed in qmd",
+        "Read the fetch report. `missing captions` need a human choice: skip them, or drop `{id}.en.vtt` into `transcripts/`. Do **not** auto-download audio or run Whisper.",
+        "Only then, if the user wants the corpus searchable:",
+        "",
+        "```bash",
+        "ytqmd convert --collection <name>",
         "ytqmd ingest --collection <name>",
+        "```",
+        "",
+        "### One video",
+        "",
+        "```bash",
+        "ytqmd fetch https://youtu.be/<VIDEO_ID>",
         "```",
         "",
         "## Retrieval",
         "",
-        "Always scope with `--collection` / `-c`. Excluded collections are invisible to unscoped queries.",
-        "Do **not** paste the user sentence into bare `qmd query \"...\"`. Author a structured document:",
+        "Hybrid search: **fill intent, lex, vec, and hyde** by default (not pick one). Rerank is on unless `--no-rerank`.",
+        "`lex` = BM25. `vec` = embed paraphrase. `hyde` = embed a hypothetical transcript chunk. `intent` = find/avoid (rerank), not a fourth index.",
+        "Evidence is **raw** `qmd get` windows. Do not paraphrase what was said.",
         "",
         "```bash",
-        "qmd query $'intent: ...\\nlex: ...\\nvec: ...\\nhyde: ...' -c <name> -n 5",
         "ytqmd query -C <name> --intent \"...\" --lex \"...\" --vec \"...\" --hyde \"...\"",
-        "qmd search '\"exact phrase\"' -c <name> -n 5   # BM25; names, titles, rare words",
+        "qmd get 'qmd://<name>/<id>.md:<line>:40'",
+        "ytqmd meta -C <name> <id>   # views/likes/description sidecar",
         "```",
         "",
-        "Then `qmd get 'qmd://<collection>/<id>.md:<line>:40'` around each hit. Cite docid + line numbers.",
-        "Every `youtu.be` link must keep `?t=` from `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]`.",
-        "Video ids are case-sensitive — copy them exactly.",
+        "Cite the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` above the quote.",
+        "Answer with this schema (null metrics if sidecar missing):",
+        "",
+        "```yaml",
+        "search:",
+        "  collection: <name>",
+        "  methods: [lex, vec, hyde]",
+        "  rerank: true",
+        "  intent: \"...\"",
+        "results:",
+        "  - video_id: <id>",
+        "    title: \"...\"",
+        "    deep_link: \"https://youtu.be/<id>?t=<sec>\"",
+        "    timestamp: \"HH:MM:SS\"",
+        "    qmd_ref: \"qmd://<name>/<id>.md:<line>:40\"",
+        "    quote: \"...\"",
+        "    views: null",
+        "    likes: null",
+        "    comments: null",
+        "```",
         "",
         "## Configuration",
         "",
         "Config: `~/.config/ytqmd/config.toml` (override with `ytqmd --config`).",
-        "Corpus data lives under `data_root` and is **not** part of the yt-qmd repo.",
+        "Corpus data lives under `data_root` (raw VTT) and `md_root` (converted markdown, defaults to `data_root`); neither is part of the yt-qmd repo.",
         "",
     ])
 
     skill_content = "\n".join(lines)
 
-    skill_dir = Path(args.target).expanduser() if args.target else Path.home() / ".hermes" / "skills" / "yt-qmd"
+    skill_dir = Path(target).expanduser() if target else Path.home() / ".hermes" / "skills" / "yt-qmd"
     skill_dir.mkdir(parents=True, exist_ok=True)
     skill_file = skill_dir / "SKILL.md"
     skill_file.write_text(skill_content, encoding="utf-8")
-    print(f"Installed SKILL.md to {skill_file}")
+    return skill_file
+
+
+def _scope_from_args(args: argparse.Namespace):
+    year = getattr(args, "year", None)
+    after = normalize_ymd(getattr(args, "after", None)) if getattr(args, "after", None) else None
+    before = normalize_ymd(getattr(args, "before", None)) if getattr(args, "before", None) else None
+    limit = getattr(args, "limit", None)
+    want_all = bool(getattr(args, "all", False))
+    has_scope = bool(want_all or year or after or before or limit)
+    bits = []
+    if want_all and not (year or after or before or limit):
+        bits.append("all")
+    if year:
+        bits.append(f"year={year}")
+    if after:
+        bits.append(f"after={after}")
+    if before:
+        bits.append(f"before={before}")
+    if limit is not None:
+        bits.append(f"limit={limit}")
+    return has_scope, year, after, before, limit, ", ".join(bits) or "all"
+
+
+def _finalize_fetch(cfg, name: str, vtt_dir, index_path, report: FetchReport, as_json: bool) -> int:
+    for info in report.ready:
+        append_index(index_path, info, index_format="channel")
+    report.videos = count_caption_videos(vtt_dir)
+    report.collection = name
+    try:
+        cfg.set_videos(name, report.videos)
+        cfg.save()
+    except KeyError:
+        pass
+    if as_json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(report.format_text())
     return 0
 
 
 def _cmd_fetch(args: argparse.Namespace) -> int:
-    """Fetch captions for a URL or channel."""
+    """Step 0 (if needed) + step 1: register channel, fetch captions, stop with a report."""
     cfg = load(args.config)
-    name = _resolve_collection(args)
-    if not name:
-        print("Error: --collection is required", file=sys.stderr)
-        return 1
-    coll = cfg.get(name)
-    if coll is None:
-        print(f"Error: collection {name!r} not found", file=sys.stderr)
-        return 1
-    vtt_dir = cfg.data_root() / coll.path.replace("transcripts_md", "transcripts")
+    channel_mode = is_channel_url(args.url) or args.channel
+    as_json = bool(getattr(args, "json", False))
 
-    if args.channel:
-        results = fetch_channel(
+    if channel_mode:
+        try:
+            has_scope, year, after, before, limit, scope = _scope_from_args(args)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        if not has_scope:
+            print(
+                "Error: channel fetch requires a scope: --all, --year YYYY, "
+                "--after DATE, --before DATE, and/or --limit N",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        year = after = before = limit = None
+        scope = "single video"
+
+    name = _resolve_collection(args)
+    if name:
+        coll = cfg.get(name)
+        if coll is None:
+            print(f"Error: collection {name!r} not found", file=sys.stderr)
+            return 1
+        vtt_dir = cfg.data_root() / coll.path.replace("transcripts_md", "transcripts")
+        index_path = vtt_dir.parent / "video_index.txt"
+        print(f"Collection: {name} (pre-registered)")
+    else:
+        try:
+            resolved = ensure_collection(args.url, cfg, collection_override=args.into)
+        except RuntimeError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        name = resolved["slug"]
+        vtt_dir = resolved["vtt_dir"]
+        index_path = resolved["index_path"]
+        print(
+            f"Channel: {resolved['channel_name']} -> collection '{name}' "
+            f"({resolved['channel_url'] or 'url n/a'})"
+        )
+
+    if channel_mode:
+        report = fetch_channel(
             args.url, vtt_dir,
             sub_langs=args.sub_langs,
             sub_format=args.sub_format,
             sleep_seconds=args.sleep,
+            year=year,
+            after=after,
+            before=before,
+            limit=limit,
         )
-        index_path = vtt_dir.parent / "video_index.txt"
-        write_index(index_path, results, index_format="channel")
-        print(f"Fetched {len(results)} videos from channel into {vtt_dir}")
-        return 0 if results else 1
+        report.scope = scope
+        return _finalize_fetch(cfg, name, vtt_dir, index_path, report, as_json)
 
     info = fetch_single(
         args.url, vtt_dir,
         sub_langs=args.sub_langs,
         sub_format=args.sub_format,
     )
+    report = FetchReport(collection=name, listed=1, scope="single video")
     if info:
-        append_index(vtt_dir.parent / "video_index.txt", info, index_format="channel")
-        print(f"Fetched: {info.video_id} — {info.title}")
-        return 0
-    print("Failed to fetch captions (no English VTT written). Check yt-dlp output.", file=sys.stderr)
-    return 1
+        report.fetched.append(info)
+    else:
+        vid = args.url
+        m = re.search(r"(?:v=|/youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})", args.url)
+        if m:
+            vid = m.group(1)
+        report.missing.append(VideoInfo(vid, "NA", "NA", vid))
+    return _finalize_fetch(cfg, name, vtt_dir, index_path, report, as_json)
 
 
 def _cmd_convert(args: argparse.Namespace) -> int:
@@ -175,7 +306,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         return 1
 
     vtt_dir = cfg.data_root() / coll.path.replace("transcripts_md", "transcripts")
-    md_dir = cfg.data_root() / coll.path
+    md_dir = cfg.md_root() / coll.path
     index_path = vtt_dir.parent / "video_index.txt"
     is_channel = coll.path.endswith("transcripts_md")
     converted = convert_dir(
@@ -200,6 +331,12 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
     result = update_collection(name, cfg, embed=not args.no_embed)
     print(json.dumps(result, indent=2))
+    try:
+        skill_path = write_skill(cfg, getattr(args, "skill_target", None))
+        print(f"Installed SKILL.md to {skill_path}")
+    except OSError as e:
+        print(f"Warning: ingest ok but skill refresh failed: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -208,7 +345,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     cfg = load(args.config)
     total = Report()
     for coll in cfg.collections():
-        md_dir = cfg.data_root() / coll.path
+        md_dir = cfg.md_root() / coll.path
         sub = verify_collection(md_dir)
         print(f"[{coll.name}] {sub.summary()}")
         total.vtt_count += sub.vtt_count
@@ -250,6 +387,56 @@ def _cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collection_dirs(cfg, name: str):
+    coll = cfg.get(name)
+    if coll is None:
+        return None, None, None
+    vtt_dir = cfg.data_root() / coll.path.replace("transcripts_md", "transcripts")
+    coll_dir = vtt_dir.parent
+    return coll, vtt_dir, coll_dir
+
+
+def _cmd_enrich(args: argparse.Namespace) -> int:
+    from ytqmd.meta import enrich_collection
+
+    cfg = load(args.config)
+    name = _resolve_collection(args)
+    if not name:
+        print("Error: --collection is required", file=sys.stderr)
+        return 1
+    coll, vtt_dir, coll_dir = _collection_dirs(cfg, name)
+    if coll is None:
+        print(f"Error: collection {name!r} not found", file=sys.stderr)
+        return 1
+    stats = enrich_collection(name, coll_dir, vtt_dir, sleep_seconds=args.sleep)
+    print(json.dumps(stats, indent=2))
+    return 0 if stats["failed"] == 0 or stats["enriched"] else 1
+
+
+def _cmd_meta(args: argparse.Namespace) -> int:
+    from ytqmd.meta import connect, get as meta_get
+
+    cfg = load(args.config)
+    name = _resolve_collection(args)
+    if not name:
+        print("Error: --collection is required", file=sys.stderr)
+        return 1
+    coll, vtt_dir, coll_dir = _collection_dirs(cfg, name)
+    if coll is None:
+        print(f"Error: collection {name!r} not found", file=sys.stderr)
+        return 1
+    conn = connect(coll_dir)
+    try:
+        row = meta_get(conn, args.video_id)
+    finally:
+        conn.close()
+    if row is None:
+        print(f"No sidecar row for {args.video_id!r}", file=sys.stderr)
+        return 1
+    print(json.dumps(row, indent=2))
+    return 0
+
+
 def _cmd_list(args: argparse.Namespace) -> int:
     """List collections from config."""
     cfg = load(args.config)
@@ -280,10 +467,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--target", help="Skills directory (default: ~/.hermes/skills/yt-qmd)")
     p.set_defaults(func=_cmd_install_skill)
 
-    p = sub.add_parser("fetch", help="Fetch captions for a URL or channel")
+    p = sub.add_parser("fetch", help="Fetch captions for a URL (auto-registers the channel's collection)")
     p.add_argument("url", help="YouTube video, channel, or playlist URL")
-    p.add_argument("--collection", "-C", required=True)
+    p.add_argument("--collection", "-C", default=None,
+                   help="Existing collection to fetch into (skips auto-registration)")
+    p.add_argument("--into", default=None,
+                   help="Override the collection name derived from the channel")
     p.add_argument("--channel", action="store_true", help="Treat URL as channel or playlist")
+    p.add_argument("--all", action="store_true", help="Channel: fetch every listed video")
+    p.add_argument("--year", type=int, help="Channel: only videos uploaded in this calendar year")
+    p.add_argument("--after", help="Channel: inclusive start date (YYYY-MM-DD or YYYYMMDD)")
+    p.add_argument("--before", help="Channel: inclusive end date (YYYY-MM-DD or YYYYMMDD)")
+    p.add_argument("--limit", type=int, help="Channel: at most N videos (listing order, usually newest first)")
+    p.add_argument("--json", action="store_true", help="Print the fetch report as JSON")
     p.add_argument("--sub-langs", "--sub-lang", dest="sub_langs", default="en.*")
     p.add_argument("--sub-format", dest="sub_format", default="vtt")
     p.add_argument("--sleep", type=float, default=1.0)
@@ -315,6 +511,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vec", default="", help="Natural-language paraphrase")
     p.add_argument("--hyde", default="", help="Hypothetical document that would match")
     p.set_defaults(func=_cmd_query)
+
+    p = sub.add_parser("enrich", help="Fill SQLite sidecar (views, likes, description) from yt-dlp")
+    p.add_argument("collection_pos", nargs="?", help="Collection name")
+    p.add_argument("--collection", "-C")
+    p.add_argument("--sleep", type=float, default=0.5)
+    p.set_defaults(func=_cmd_enrich)
+
+    p = sub.add_parser("meta", help="Print sidecar metrics for one video id")
+    p.add_argument("--collection", "-C", required=True)
+    p.add_argument("video_id", help="YouTube video id (case-sensitive)")
+    p.set_defaults(func=_cmd_meta)
 
     p = sub.add_parser("list", help="List collections from config")
     p.set_defaults(func=_cmd_list)

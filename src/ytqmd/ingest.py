@@ -25,7 +25,7 @@ def _layout(cfg: Config, collection_name: str):
     if coll is None:
         raise KeyError(f"collection {collection_name!r} not found")
     vtt_dir = cfg.data_root() / coll.path.replace("transcripts_md", "transcripts")
-    md_dir = cfg.data_root() / coll.path
+    md_dir = cfg.md_root() / coll.path
     index_path = vtt_dir.parent / "video_index.txt"
     is_channel = coll.path.endswith("transcripts_md")
     return coll, vtt_dir, md_dir, index_path, is_channel

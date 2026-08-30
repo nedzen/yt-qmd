@@ -9,7 +9,10 @@ __pycache__/
 # Internal planning — not part of the public project
 OPENSOURCE_PLAN.md
 
-# Local corpus data — personal, never committed
+# Local corpus data — personal, never committed (lives under data/)
+data/
+!data/.gitkeep
+# (legacy flat layout, kept for safety)
 transcripts/
 transcripts_md/
 video_index.txt
@@ -23,3 +26,6 @@ fetch_log.txt
 config.toml
 !examples/config.example.toml
 !src/ytqmd/config.example.toml
+
+*.sqlite
+*.sqlite3

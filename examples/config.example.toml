@@ -1,8 +1,13 @@
 # yt-qmd configuration
 # Copy to ~/.config/ytqmd/config.toml (`ytqmd init`) and edit.
 # data_root is where YOUR transcripts live. This repo never ships a corpus.
+#
+# New collections are registered by dropping a YouTube URL (`ytqmd fetch`).
+# The example block below is a template of the required fields.
 
 data_root = "~/yt-qmd-corpus"
+# md_root: where converted markdown lands (defaults to data_root).
+# md_root = "~/yt-qmd-corpus"
 
 [fetch]
 sub_langs = "en.*"
@@ -14,19 +19,21 @@ marker_interval = 40
 [qmd]
 version_min = "2.8.3"
 
-# path is RELATIVE to data_root and should point at the markdown folder.
-# Layout per collection:
-#   <data_root>/<collection>/transcripts/       raw *.vtt
-#   <data_root>/<collection>/transcripts_md/    converted *.md
-#   <data_root>/<collection>/video_index.txt    id|date|duration|title
+# Layout per collection (path is relative to md_root):
+#   <data_root>/channels/<slug>/transcripts/       raw *.vtt
+#   <md_root>/channels/<slug>/transcripts_md/      converted *.md
+#   <data_root>/channels/<slug>/video_index.txt    id|date|duration|title
 # exclude=true → qmd queries MUST pass -c <name>
 
 [collections.example]
 name = "example"
-description = "Example YouTube channel transcripts. Replace this block."
-path = "example/transcripts_md"
+description = "Example Channel: YouTube transcripts."
+path = "channels/example/transcripts_md"
 videos = 0
 exclude = true
+channel_name = "Example Channel"
+channel_id = "UCxxxxxxxxxxxxxxxxxxxxxx"
+channel_url = "https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx"
 
 [context]
-example = "Transcripts from an example YouTube channel."
+example = "Example Channel: YouTube transcripts."

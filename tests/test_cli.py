@@ -9,7 +9,14 @@ from ytqmd.convert import video_id_from_vtt_name, iter_caption_vtts, convert_dir
 from ytqmd.config import template_path, init
 
 
-def test_fetch_parser_sub_langs():
+def test_channel_fetch_parser_scope_flags():
+    parser = build_parser()
+    args = parser.parse_args([
+        "fetch", "https://www.youtube.com/@x/videos", "--year", "2026", "--limit", "5",
+    ])
+    assert args.year == 2026
+    assert args.limit == 5
+    assert args.all is False
     parser = build_parser()
     args = parser.parse_args(["fetch", "https://youtu.be/x", "-C", "demo"])
     assert args.sub_langs == "en.*"

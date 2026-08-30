@@ -39,3 +39,12 @@ cp skill/SKILL.md ~/.agents/skills/yt-qmd/SKILL.md
 ```
 
 The generated file lists **your** collections. The copy in `skill/SKILL.md` is generic and has no personal corpus.
+
+## 4. Keep cache & config inside the repo (optional, local testing)
+
+- `config.toml` lives at the repo root (auto-detected; falls back to `~/.config/ytqmd/config.toml`).
+- Run `./qmd <cmd>` — a wrapper that sets `XDG_CACHE_HOME` to `<repo>/.cache`, so the qmd
+  index DB, vectors, and downloaded GGUF models all live inside the repo.
+  First `./qmd embed` re-downloads models (~2.4GB) into `.cache/qmd/models`.
+- `md_root` in `config.toml` can point generated markdown outside the repo (e.g. a dump folder);
+  raw VTT + `video_index.txt` under `data_root` are the only state kept after fetching.

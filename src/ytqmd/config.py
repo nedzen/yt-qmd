@@ -26,8 +26,16 @@ REPO_ROOT = HERE.parent.parent
 TEMPLATE_PATH = REPO_ROOT / "examples" / "config.example.toml"
 PACKAGED_TEMPLATE = HERE / "config.example.toml"
 
+def _default_config_path() -> Path:
+    """Repo-local config.toml wins; falls back to ~/.config/ytqmd/config.toml."""
+    here = Path(__file__).resolve().parent.parent.parent  # src/ytqmd -> repo root
+    local = here / "config.toml"
+    if local.exists():
+        return local
+    return Path.home() / ".config" / "ytqmd" / "config.toml"
+
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "ytqmd"
-DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.toml"
+DEFAULT_CONFIG_PATH = _default_config_path()
 
 
 def template_path() -> Path:
@@ -52,6 +60,9 @@ class Collection:
         except (TypeError, ValueError):
             self.videos = 0
         self.exclude = bool(raw.get("exclude", True))
+        self.channel_name = str(raw.get("channel_name", "")).strip()
+        self.channel_id = str(raw.get("channel_id", "")).strip()
+        self.channel_url = str(raw.get("channel_url", "")).strip()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -60,6 +71,9 @@ class Collection:
             "path": self.path,
             "videos": self.videos,
             "exclude": self.exclude,
+            "channel_name": self.channel_name,
+            "channel_id": self.channel_id,
+            "channel_url": self.channel_url,
         }
 
     def __repr__(self) -> str:  # pragma: no cover - debug only
@@ -90,17 +104,61 @@ class Config:
                 return c
         return None
 
-    def set_collection(self, name: str, *, description="", path="", videos=0, exclude=True) -> None:
+    def find_by_channel_id(self, channel_id: str) -> Optional[Collection]:
+        cid = (channel_id or "").strip()
+        if not cid:
+            return None
+        for c in self.collections():
+            if c.channel_id == cid:
+                return c
+        return None
+
+    def set_collection(
+        self,
+        name: str,
+        *,
+        description="",
+        path="",
+        videos=0,
+        exclude=True,
+        channel_name="",
+        channel_id="",
+        channel_url="",
+    ) -> None:
         self.data.setdefault("collections", {})[name] = {
             "name": name,
             "description": description,
             "path": path,
             "videos": int(videos),
             "exclude": bool(exclude),
+            "channel_name": channel_name,
+            "channel_id": channel_id,
+            "channel_url": channel_url,
         }
 
     def remove_collection(self, name: str) -> None:
         self.data.setdefault("collections", {}).pop(name, None)
+
+    def set_context(self, name: str, text: str, *, overwrite: bool = False) -> None:
+        ctx = self.data.setdefault("context", {})
+        if not overwrite and str(ctx.get(name, "")).strip():
+            return
+        ctx[name] = text
+
+    def set_videos(self, name: str, videos: int) -> None:
+        coll = self.get(name)
+        if coll is None:
+            raise KeyError(f"no collection named {name!r}")
+        self.set_collection(
+            name,
+            description=coll.description,
+            path=coll.path,
+            videos=int(videos),
+            exclude=coll.exclude,
+            channel_name=coll.channel_name,
+            channel_id=coll.channel_id,
+            channel_url=coll.channel_url,
+        )
 
     def list(self) -> List[Dict[str, Any]]:
         return [c.to_dict() for c in self.collections()]
@@ -108,6 +166,12 @@ class Config:
     # -- paths ------------------------------------------------------------
     def data_root(self) -> Path:
         root = self.data.get("data_root", "~/projects/business-intelligence")
+        return Path(root).expanduser()
+
+    def md_root(self) -> Path:
+        """Where converted markdown lands. Defaults to data_root; set `md_root`
+        to keep generated markdown outside the repo (e.g. a dump folder)."""
+        root = self.data.get("md_root") or self.data.get("data_root", "~/projects/business-intelligence")
         return Path(root).expanduser()
 
     def collection_dir(self, name: str) -> Path:

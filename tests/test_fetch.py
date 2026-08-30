@@ -9,10 +9,13 @@ from ytqmd.fetch import (
     VideoInfo,
     find_caption_vtt,
     parse_print_line,
+    parse_listing_line,
     fetch_single,
     fetch_channel,
     write_index,
     append_index,
+    in_date_scope,
+    count_caption_videos,
     _yt_dlp,
 )
 
@@ -134,8 +137,96 @@ def test_fetch_channel_uses_out_dir_as_transcripts(monkeypatch, tmp_path):
 
     monkeypatch.setattr("ytqmd.fetch._yt_dlp", fake_yt_dlp)
     monkeypatch.setattr("ytqmd.fetch.time.sleep", lambda *_: None)
-    results = fetch_channel("https://www.youtube.com/@example/videos", tmp_path, sleep_seconds=0)
-    assert len(results) == 1
-    assert results[0].video_id == "abcDEF12345"
+    report = fetch_channel("https://www.youtube.com/@example/videos", tmp_path, sleep_seconds=0)
+    assert len(report.fetched) == 1
+    assert report.fetched[0].video_id == "abcDEF12345"
     assert (tmp_path / "abcDEF12345.en.vtt").exists()
     assert not (tmp_path / "transcripts").exists()
+
+
+def test_parse_listing_uses_timestamp_when_date_na():
+    info = parse_listing_line("abcDEF12345|NA|1767225600|Hello")
+    assert info is not None
+    assert info.video_id == "abcDEF12345"
+    assert info.upload_date.startswith("202")  # unix 1767225600 is 2026-01-01 UTC-ish
+    assert info.title == "Hello"
+
+
+def test_in_date_scope_year():
+    yes = VideoInfo("a", "20260826", "1:00", "t")
+    no = VideoInfo("b", "20251201", "1:00", "t")
+    na = VideoInfo("c", "NA", "1:00", "t")
+    assert in_date_scope(yes, year=2026) is True
+    assert in_date_scope(no, year=2026) is False
+    assert in_date_scope(na, year=2026) is False
+    assert in_date_scope(na) is True
+
+
+def test_fetch_channel_year_filter(monkeypatch, tmp_path):
+    def fake_yt_dlp(args, **kwargs):
+        if "--flat-playlist" in args:
+            return SimpleNamespace(
+                returncode=0,
+                stdout="in2026|20260301|NA|Keep\nout2025|20251201|NA|Drop\n",
+                stderr="",
+            )
+        vid = None
+        if any("in2026" in str(a) for a in args):
+            vid = "in2026"
+        elif any("out2025" in str(a) for a in args):
+            vid = "out2025"
+        if vid and "--write-auto-subs" in args:
+            (tmp_path / f"{vid}.en.vtt").write_text("WEBVTT\n")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=0, stdout=f"{vid}|20260301|1:00|Keep\n", stderr="")
+
+    monkeypatch.setattr("ytqmd.fetch._yt_dlp", fake_yt_dlp)
+    monkeypatch.setattr("ytqmd.fetch.time.sleep", lambda *_: None)
+    report = fetch_channel(
+        "https://www.youtube.com/@example/videos",
+        tmp_path,
+        sleep_seconds=0,
+        year=2026,
+    )
+    assert report.listed == 2
+    assert report.excluded == 1
+    assert [v.video_id for v in report.fetched] == ["in2026"]
+    assert not (tmp_path / "out2025.en.vtt").exists()
+
+
+def test_fetch_channel_year_resolves_na_listing_dates(monkeypatch, tmp_path):
+    """YouTube flat listings often have NA dates; year filter must resolve them."""
+    def fake_yt_dlp(args, **kwargs):
+        joined = " ".join(str(a) for a in args)
+        if "--flat-playlist" in args:
+            return SimpleNamespace(
+                returncode=0,
+                stdout="in2026|NA|NA|Keep\nout2025|NA|NA|Drop\n",
+                stderr="",
+            )
+        if "--write-auto-subs" in args:
+            vid = "in2026" if "in2026" in joined else "out2025"
+            (tmp_path / f"{vid}.en.vtt").write_text("WEBVTT\n")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if "in2026" in joined:
+            return SimpleNamespace(returncode=0, stdout="in2026|20260301|1:00|Keep\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="out2025|20251201|1:00|Drop\n", stderr="")
+
+    monkeypatch.setattr("ytqmd.fetch._yt_dlp", fake_yt_dlp)
+    monkeypatch.setattr("ytqmd.fetch.time.sleep", lambda *_: None)
+    report = fetch_channel(
+        "https://www.youtube.com/@example/videos",
+        tmp_path,
+        sleep_seconds=0,
+        year=2026,
+    )
+    assert [v.video_id for v in report.fetched] == ["in2026"]
+    assert report.excluded >= 1
+    assert not (tmp_path / "out2025.en.vtt").exists()
+
+
+def test_count_caption_videos_skips_orig(tmp_path):
+    (tmp_path / "aaa.en.vtt").write_text("x")
+    (tmp_path / "aaa.en-orig.vtt").write_text("x")
+    (tmp_path / "bbb.en-US.vtt").write_text("x")
+    assert count_caption_videos(tmp_path) == 2

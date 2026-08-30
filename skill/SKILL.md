@@ -20,48 +20,61 @@ This skill does **not** ship a transcript library. Each user builds their own co
 
 ## Ingest
 
+Do **not** chain fetch → convert → ingest. Stop after fetch.
+
+**Channel / playlist:** ask first — all videos, one year, a date range, or newest N. Then pass a scope flag (`--all`, `--year 2026`, `--after`/`--before`, `--limit`). Channel fetch without a scope is an error.
+
 ```bash
-# One video
-ytqmd fetch https://youtu.be/<VIDEO_ID> --collection <name>
-ytqmd convert --collection <name>
+ytqmd fetch https://youtu.be/<VIDEO_ID>
+ytqmd fetch https://www.youtube.com/@handle/videos --year 2026
+ytqmd fetch https://www.youtube.com/@handle/videos --all
+```
 
-# Channel or playlist
-ytqmd fetch https://www.youtube.com/@handle/videos --collection <name> --channel
-ytqmd convert --collection <name>
+After fetch, show the report. If `missing captions` is non-empty, ask: skip those videos, or the user will drop `{id}.en.vtt` into that collection's `transcripts/` folder. Do **not** auto-download audio or run Whisper.
 
-# Convert + qmd collection add/embed
+Only after the user agrees:
+
+```bash
+ytqmd convert --collection <name>
 ytqmd ingest --collection <name>
 ```
 
-Collection names and paths live in `~/.config/ytqmd/config.toml`. List them with `ytqmd list`.
+Collection names live in `~/.config/ytqmd/config.toml` (`ytqmd list`).
 
 ## Retrieval
 
-Collections are usually **excluded** from default qmd queries. Always pass `-c`.
+Always pass `-c` / `--collection`. Default: fill **all four** of `intent`, `lex`, `vec`, `hyde`. Rerank is on unless `--no-rerank`.
 
-Do **not** paste the user's sentence into bare `qmd query "..."`. You are a better expander than qmd's built-in model. Author a structured document:
-
-- `intent:` what to find **and what to avoid**
-- `lex:` exact terms, titles, names, rare phrases
-- `vec:` paraphrase in source-like wording
-- `hyde:` the transcript chunk that would answer the question
+- `lex:` BM25 (names, titles, rare phrases)
+- `vec:` paraphrase to embed
+- `hyde:` hypothetical transcript chunk to embed (HyDE)
+- `intent:` what to find and avoid (rerank), not a fourth index
 
 ```bash
-qmd query $'intent: Hormozi on constructing a grand slam offer, not gym anecdotes.\nlex: grand slam offer price guarantee risk reversal\nvec: how to make an offer so good people feel stupid saying no\nhyde: A talk where Hormozi walks through value, price, and guarantee.' -c alex-hormozi -n 5
-
-ytqmd query -C alex-hormozi --intent "..." --lex "..." --vec "..." --hyde "..."
-
-qmd search '"grand slam offer"' -c alex-hormozi -n 5   # BM25 for exact phrases
+ytqmd query -C <name> --intent "..." --lex "..." --vec "..." --hyde "..."
+qmd get 'qmd://<name>/<videoid>.md:<line>:40'
+ytqmd meta -C <name> <videoid>
 ```
 
-Then retrieve a window around each hit (never `sed`/`head`):
+Quote **verbatim** `qmd get` lines. Use the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` above the quote. Then answer with:
 
-```bash
-qmd get 'qmd://alex-hormozi/<videoid>.md:<line>:40'
-qmd multi-get '#abc123,#def456' --format md
+```yaml
+search:
+  collection: <name>
+  methods: [lex, vec, hyde]
+  rerank: true
+  intent: "..."
+results:
+  - video_id: <id>
+    title: "..."
+    deep_link: "https://youtu.be/<id>?t=<sec>"
+    timestamp: "HH:MM:SS"
+    qmd_ref: "qmd://<name>/<id>.md:<line>:40"
+    quote: "..."
+    views: null
+    likes: null
+    comments: null
 ```
-
-Cite `#docid` and line numbers. Use the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` **above** the quoted lines.
 
 ## Answer rules
 

@@ -45,10 +45,36 @@ def test_config_remove():
 
 def test_collection_to_dict():
     """Collection.to_dict() returns correct structure."""
-    coll = Collection("test", {"name": "test", "description": "desc", "path": "p", "videos": 5, "exclude": False})
+    coll = Collection("test", {
+        "name": "test",
+        "description": "desc",
+        "path": "p",
+        "videos": 5,
+        "exclude": False,
+        "channel_name": "Test",
+        "channel_id": "UCabc",
+        "channel_url": "https://www.youtube.com/channel/UCabc",
+    })
     d = coll.to_dict()
     assert d["name"] == "test"
     assert d["exclude"] is False
+    assert d["channel_id"] == "UCabc"
+
+
+def test_find_by_channel_id(tmp_path):
+    cfg = Config(str(tmp_path / "config.toml"))
+    cfg.set_collection(
+        "greg-isenberg",
+        description="d",
+        path="channels/greg-isenberg/transcripts_md",
+        videos=0,
+        channel_id="UCXazgXDIYyWH-yXLAkcrFxw",
+    )
+    found = cfg.find_by_channel_id("UCXazgXDIYyWH-yXLAkcrFxw")
+    assert found is not None
+    assert found.name == "greg-isenberg"
+    assert cfg.find_by_channel_id("") is None
+    assert cfg.find_by_channel_id("UCmissing") is None
 
 
 def test_config_list(tmp_path):
