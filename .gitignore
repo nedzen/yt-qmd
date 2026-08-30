@@ -6,8 +6,10 @@ __pycache__/
 .env_local
 .DS_Store
 
-# Internal planning — not part of the public project
-OPENSOURCE_PLAN.md
+# Cursor / editor local state — not part of the public project
+.cursor/
+AGENTS.md
+
 
 # Local corpus data — personal, never committed (lives under data/)
 data/
@@ -29,3 +31,7 @@ config.toml
 
 *.sqlite
 *.sqlite3
+
+# Accidental local qmd cache (use the default user cache instead)
+.cache/
+.qmd/

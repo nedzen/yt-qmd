@@ -11,9 +11,13 @@ This repository is the **tooling**, not a dataset. It does **not** include anyon
 
 **Keywords:** YouTube transcripts, YouTube captions, VTT to markdown, yt-dlp subtitles, qmd, RAG over transcripts, Hermes skill, agent skill, podcast transcript search, channel archive.
 
+Product contract (gates, config schema, retrieval): [`docs/spec.md`](docs/spec.md).
+
 ## Why
 
 Agents answer “what did this creator actually say?” badly if they only have titles and comments. yt-qmd builds a **local, quotable corpus**: one markdown file per video, `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` markers every 40 lines, indexed in qmd collections you can query with `-c`.
+
+The **channel** is the collection. Drop a video or channel URL; the tool resolves the channel, registers it, and fetches captions. Add-data is **gated**: fetch stops with a report. Convert and ingest run only when you choose to.
 
 ## Requirements
 
@@ -26,6 +30,8 @@ pip install -U yt-dlp
 npm install -g @tobilu/qmd
 ```
 
+qmd keeps its search index and models in the **normal user cache**. This repo does not vendor a qmd cache.
+
 ## Install
 
 ```bash
@@ -33,54 +39,53 @@ git clone https://github.com/nedzen/yt-qmd.git
 cd yt-qmd
 pip install -e .
 ytqmd init                          # writes ~/.config/ytqmd/config.toml
-# edit data_root and add your [collections.<name>] blocks
+# edit data_root (and optional md_root)
 ytqmd install-skill                 # Hermes: ~/.hermes/skills/yt-qmd/SKILL.md
 ```
 
-Copy `examples/config.example.toml` by hand if you prefer.
+Copy `examples/config.example.toml` by hand if you prefer. A repo-local `config.toml` is used when present (gitignored).
 
 ## Quick start
 
 ```bash
-# 1. Add a collection in ~/.config/ytqmd/config.toml, e.g. [collections.demo]
-#    path = "demo/transcripts_md"
+# One video — registers the channel collection, fetches captions, prints a report
+ytqmd fetch https://youtu.be/<VIDEO_ID>
 
-# 2. Fetch captions (video or --channel / playlist)
-ytqmd fetch https://youtu.be/<VIDEO_ID> --collection demo
-ytqmd fetch https://www.youtube.com/@handle/videos --collection demo --channel
+# Channel / playlist — scope is required (--all, --year, --after/--before, and/or --limit)
+ytqmd fetch https://www.youtube.com/@handle/videos --year 2026
+ytqmd fetch https://www.youtube.com/@handle/videos --all
 
-# 3. VTT → markdown
-ytqmd convert --collection demo
+# After you accept the fetch report:
+ytqmd convert --collection <name>
+ytqmd enrich --collection <name>    # optional: views/likes/description → meta.sqlite
+ytqmd ingest --collection <name>    # qmd add + embed; refreshes the installed skill
 
-# 4. Register + embed in qmd (or skip embed with --no-embed)
-ytqmd ingest --collection demo
-
-# 5. Retrieve (always pass --collection / qmd -c)
-# Prefer a structured query document over a bare sentence:
-ytqmd query -C demo --intent "what they said about pricing, not ads" \
+# Retrieve (always pass --collection / qmd -c)
+ytqmd query -C <name> --intent "what they said about pricing, not ads" \
   --lex "price offer guarantee" \
-  --vec "how to raise prices without losing customers"
-qmd query $'intent: ...\nlex: ...\nvec: ...\nhyde: ...' -c demo -n 5
-qmd search '"exact phrase"' -c demo -n 5
-qmd get 'qmd://demo/<videoid>.md:<line>:40'
-
-# 6. Corpus health
-ytqmd verify
-ytqmd list
+  --vec "how to raise prices without losing customers" \
+  --hyde "A stretch of transcript about changing price without losing customers"
+qmd get 'qmd://<name>/<videoid>.md:<line>:40'
+ytqmd meta -C <name> <videoid>
 ```
+
+Do not chain fetch → convert → ingest in one unattended shot. Channel fetch without a scope is an error (so a 500-video scrape cannot start by accident).
 
 ## How it is laid out
 
 ```
-~/.config/ytqmd/config.toml     ← collection registry (source of truth)
-<data_root>/
-  <collection>/
-    video_index.txt             ← id|date|duration|title
-    transcripts/                ← raw VTT (*.en.vtt, regional variants)
-    transcripts_md/             ← converted markdown, one file per video
+~/.config/ytqmd/config.toml          ← collection registry (or repo-local config.toml)
+<data_root>/channels/<slug>/
+  video_index.txt                    ← id|date|duration|title
+  transcripts/                       ← raw *.vtt
+  meta.sqlite                        ← optional sidecar (views, likes, description)
+<md_root>/channels/<slug>/
+  transcripts_md/                    ← converted *.md (qmd indexes this)
 ```
 
-Config drives the skill table: `ytqmd install-skill` regenerates `SKILL.md` from `config.toml`, so the agent’s collection list cannot drift.
+`videos` in config is **how many English VTTs this collection has**, not the YouTube channel’s total upload count.
+
+`ytqmd ingest` regenerates the installed skill from config so the agent’s collection list cannot drift.
 
 ## CLI
 
@@ -88,10 +93,12 @@ Config drives the skill table: `ytqmd install-skill` regenerates `SKILL.md` from
 |---|---|
 | `ytqmd init` | Write example config to `~/.config/ytqmd/config.toml` |
 | `ytqmd install-skill [--target DIR]` | Generate SKILL.md (default: Hermes) |
-| `ytqmd fetch URL -C NAME [--channel]` | Download captions only (no video) |
+| `ytqmd fetch URL [--year N \| --all \| --limit N …]` | Register channel if needed; download captions; print report |
 | `ytqmd convert [-C] NAME` | VTT → markdown |
-| `ytqmd ingest [-C] NAME` | Convert + `qmd collection add` + embed |
-| `ytqmd query -C NAME --intent … --lex … --vec …` | Structured qmd query (preferred) |
+| `ytqmd enrich [-C] NAME` | Fill `meta.sqlite` from yt-dlp (no comment threads) |
+| `ytqmd meta -C NAME VIDEO_ID` | Print sidecar row |
+| `ytqmd ingest [-C] NAME` | Convert + `qmd collection add` + embed + skill refresh |
+| `ytqmd query -C NAME --intent … --lex … --vec … --hyde …` | Structured qmd query (rerank on unless `--no-rerank`) |
 | `ytqmd verify` | Counts, missing MD, broken deep-links |
 | `ytqmd list` | Collections from config |
 
@@ -109,13 +116,16 @@ Generic skill (no personal collections): [`skill/SKILL.md`](skill/SKILL.md)
 
 Install notes: [`skill/INSTALL.md`](skill/INSTALL.md)
 
-After you add collections, run `ytqmd install-skill` so the local skill lists **your** corpora. Invoke as `/yt-qmd` in Hermes.
+After you add collections, `ytqmd ingest` (or `ytqmd install-skill`) lists **your** corpora. Invoke as `/yt-qmd` in Hermes.
+
+Default retrieval: fill `intent`, `lex`, `vec`, and `hyde`; quote raw `qmd get` windows; keep `?t=` on every `youtu.be` link.
 
 ## What is not in this repo
 
-- No transcript files, VTT dumps, or `video_index.txt` from private libraries
-- No bundled YouTube data (Starter Story, podcasts, etc.)
-- Your `~/.config/ytqmd/config.toml` stays on your machine
+- No transcript files, VTT dumps, `video_index.txt`, or `meta.sqlite` from private libraries
+- No bundled YouTube data
+- No qmd index/models (user cache)
+- Your `config.toml` stays on your machine
 
 ## Development
 
@@ -124,7 +134,7 @@ pip install -e ".[dev]"
 python -m pytest tests/ -v
 ```
 
-Tests cover conversion (golden fixtures), config, CLI argparse, fetch command construction (mocked yt-dlp), and qmd wrapper argv. Live YouTube / qmd index calls are not required for CI.
+Tests cover conversion (golden fixtures), config, CLI argparse, fetch (mocked yt-dlp), register, sidecar, and qmd argv. Live YouTube / qmd index calls are not required for CI.
 
 ## License
 
