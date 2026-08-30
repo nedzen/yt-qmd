@@ -89,3 +89,18 @@ def test_config_list(tmp_path):
     assert len(items) == 2
     names = {i["name"] for i in items}
     assert names == {"a", "b"}
+
+
+def test_indexed_md_count(tmp_path):
+    cfg_path = tmp_path / "config.toml"
+    md_root = tmp_path / "md"
+    md_dir = md_root / "channels" / "demo" / "transcripts_md"
+    md_dir.mkdir(parents=True)
+    (md_dir / "aaa.md").write_text("# a\n")
+    (md_dir / "bbb.md").write_text("# b\n")
+    cfg = Config(str(cfg_path))
+    cfg.data["md_root"] = str(md_root)
+    cfg.set_collection("demo", path="channels/demo/transcripts_md", videos=99)
+    cfg.set_collection("empty", path="channels/empty/transcripts_md", videos=0)
+    assert cfg.indexed_md_count("demo") == 2
+    assert cfg.indexed_md_count("empty") == 0

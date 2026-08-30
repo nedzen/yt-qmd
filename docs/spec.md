@@ -282,15 +282,19 @@ greg-isenberg = "Greg Isenberg: YouTube transcripts."
 
 ## 5. Hermes skill
 
-The skill is generated from config. After step 0, `ytqmd install-skill` must be able to list:
+The skill is generated from config. After step 0, `ytqmd install-skill` must be able to list each **searchable** collection:
 
 - collection `name`
 - `description`
-- `videos`
+- **indexed** — count of `*.md` files under `md_root` / `path` (what qmd can search)
 - `path`
 - exclude flag
 
+Do **not** list collections with zero markdown files (registered but not converted/ingested yet). `config.toml` `videos` remains the English-VTT count from fetch; the skill table uses indexed markdown so Hermes is not told a stale fetch-window number.
+
 Identity fields (`channel_id`, `channel_url`) do not need to appear in `SKILL.md`, but they must be in config so register stays correct.
+
+Generated skill order: **retrieval first**, then collections, then add-data gates. A research turn must not require reading fetch-scope rules before the query commands.
 
 ### 5.1 Skill refresh (step 4)
 
@@ -324,9 +328,20 @@ This is **hybrid search** via one qmd **structured query document**, then `qmd g
 
 **Rerank** is **on** unless `--no-rerank`. It reranks hybrid candidates; it is not another index.
 
-**Evidence is raw.** `qmd get` returns markdown transcript windows (ASR errors included). Do not paraphrase what was said. Cite the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` **above** the quote. Video ids are case-sensitive.
+**Evidence is raw.** `qmd get` returns markdown transcript windows (ASR errors included). Do not invent what was said. Auto-captions mangle names; infer the likely proper noun in prose, but keep the verbatim line in YAML.
 
-After hits, optionally join **sidecar** metrics by `video_id` (`ytqmd meta`). qmd does not read the sidecar.
+Cite the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` **above** the quote (the last marker with a line number **less than** the quote). Never use a later marker. Copy `?t=` from that marker only.
+
+Example: quote at line 178, markers at 169 (`00:05:35 ?t=335`) and 210 (`00:06:58 ?t=418`) → use `00:05:35` / `?t=335`.
+
+**Modes**
+
+- **Evidence** (default when the user wants quotes / “what did they say”): lead with verbatim `qmd get` lines, then YAML.
+- **Briefing** (user wants to grasp a topic): synthesis is allowed **after** `qmd get`. YAML still required, with verbatim quotes.
+
+Do not pipe query output through `head` / `tail`. Search snippets are short on purpose; **always** `qmd get` the top hit and every other hit whose title clearly matches before answering. Default get window is 40 lines; expand if the idea spans further.
+
+After hits, join **sidecar** metrics by `video_id` (`ytqmd meta`). qmd does not read the sidecar.
 
 ### 5.4 Result schema (user-facing)
 
@@ -352,6 +367,8 @@ results:
 ```
 
 `methods` is what was queried, not which scorer won a row. Lead with one line: e.g. `Hybrid search (lex + vec + hyde), rerank on.`
+
+`results` is a **result set**, not a trophy. Include the top hit plus every other video you opened with `qmd get` (typically 2–3). One YAML row is only correct when a single video was retrieved.
 
 ---
 

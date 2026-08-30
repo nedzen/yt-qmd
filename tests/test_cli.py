@@ -4,7 +4,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from ytqmd.cli import build_parser
+from ytqmd.cli import build_parser, render_skill_markdown, write_skill
+from ytqmd.config import Config
 from ytqmd.convert import video_id_from_vtt_name, iter_caption_vtts, convert_dir
 from ytqmd.config import template_path, init
 
@@ -69,6 +70,28 @@ def test_convert_dir_uses_id_not_stem(tmp_path):
 
 def test_template_path_exists():
     assert template_path().exists()
+
+
+def test_render_skill_skips_empty_and_puts_retrieval_first(tmp_path):
+    md_root = tmp_path / "md"
+    live = md_root / "channels" / "live" / "transcripts_md"
+    live.mkdir(parents=True)
+    (live / "vid.md").write_text("# t\n")
+    cfg_path = tmp_path / "config.toml"
+    cfg = Config(str(cfg_path))
+    cfg.data["md_root"] = str(md_root)
+    cfg.set_collection("live", description="Live talks.", path="channels/live/transcripts_md", videos=1)
+    cfg.set_collection("ghost", description="Not converted.", path="channels/ghost/transcripts_md", videos=0)
+    text = render_skill_markdown(cfg)
+    assert text.index("## Retrieval") < text.index("## Collections")
+    assert text.index("## Collections") < text.index("## Add data")
+    assert "**live**" in text
+    assert "Indexed: 1" in text
+    assert "ghost" not in text
+    assert "do **not** pipe" in text.lower() or "Do **not** pipe" in text
+    assert "?t=335" in text
+    dest = write_skill(cfg, target=str(tmp_path / "skills" / "yt-qmd"))
+    assert dest.read_text() == text
 
 
 def test_init_writes_config(tmp_path):

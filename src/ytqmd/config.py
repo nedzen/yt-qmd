@@ -181,6 +181,20 @@ class Config:
         root = self.data_root()
         return root / coll.path if coll.path else root
 
+    def markdown_dir(self, name: str) -> Path:
+        """Converted markdown folder (`md_root` / collection `path`)."""
+        coll = self.get(name)
+        if coll is None:
+            raise KeyError(f"no collection named {name!r}")
+        return self.md_root() / coll.path if coll.path else self.md_root()
+
+    def indexed_md_count(self, name: str) -> int:
+        """How many `*.md` files Hermes can search for this collection."""
+        folder = self.markdown_dir(name)
+        if not folder.is_dir():
+            return 0
+        return sum(1 for p in folder.glob("*.md") if p.is_file())
+
     # -- persistence ------------------------------------------------------
     def save(self) -> None:
         self.data.setdefault("fetch", {})

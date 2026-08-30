@@ -67,82 +67,54 @@ def _cmd_install_skill(args: argparse.Namespace) -> int:
     return 0
 
 
-def write_skill(cfg: Config, target: Optional[str] = None) -> Path:
-    """Generate SKILL.md from config and install to a skills directory."""
+def render_skill_markdown(cfg: Config) -> str:
+    """Generate installed SKILL.md text (retrieval first, indexed collections only)."""
+    searchable = []
+    for coll in cfg.collections():
+        n = cfg.indexed_md_count(coll.name)
+        if n <= 0:
+            continue
+        searchable.append((coll, n))
+    coll_names = ", ".join(c.name for c, _ in searchable) or "your collections"
 
-    coll_names = ", ".join(c.name for c in cfg.collections()) or "your collections"
     lines = [
         "---",
         "name: yt-qmd",
-        f'description: "Use for YouTube transcript questions ({coll_names}). Fetch VTT, convert to markdown, query qmd collections with -c."',
+        f'description: "Use for YouTube transcript questions ({coll_names}). Always pass -c. Fill intent/lex/vec/hyde."',
         "version: 1.0.0",
         "---",
         "",
         "# YouTube Transcripts (yt-qmd)",
         "",
-        "Fetch YouTube transcripts, convert VTT to clean markdown, and retrieve them from qmd collections.",
-        "",
-        "This is **raw retrieval**: quote transcript chunks with provenance. Do not embed YouTube players.",
-        "",
-        "## Collections",
-        "",
-    ]
-
-    if not cfg.collections():
-        lines.append("_No collections in config yet. Add `[collections.<name>]` blocks and re-run `ytqmd install-skill`._")
-        lines.append("")
-    for coll in cfg.collections():
-        exclude_mark = " (excluded from default queries — always pass `-c`)" if coll.exclude else ""
-        lines.append(f"- **{coll.name}** — {coll.description}{exclude_mark}")
-        lines.append(f"  - Videos: {coll.videos}")
-        lines.append(f"  - Path: `{coll.path}`")
-        lines.append("")
-
-    lines.extend([
-        "## Add data (gated)",
-        "",
-        "Do **not** run fetch → convert → ingest in one shot. Stop after fetch and show the report.",
-        "",
-        "### Channel or playlist URL",
-        "",
-        "Ask **before** fetching: all videos, one year (`--year 2026`), a date window (`--after` / `--before`), or newest N (`--limit`). Channel fetch **requires** one of these flags.",
-        "",
-        "```bash",
-        "ytqmd fetch https://www.youtube.com/@handle/videos --year 2026",
-        "ytqmd fetch https://www.youtube.com/@handle/videos --all",
-        "ytqmd fetch https://www.youtube.com/@handle/videos --limit 20",
-        "```",
-        "",
-        "### After fetch",
-        "",
-        "Read the fetch report. `missing captions` need a human choice: skip them, or drop `{id}.en.vtt` into `transcripts/`. Do **not** auto-download audio or run Whisper.",
-        "Only then, if the user wants the corpus searchable:",
-        "",
-        "```bash",
-        "ytqmd convert --collection <name>",
-        "ytqmd ingest --collection <name>",
-        "```",
-        "",
-        "### One video",
-        "",
-        "```bash",
-        "ytqmd fetch https://youtu.be/<VIDEO_ID>",
-        "```",
+        "Fetch YouTube transcripts, convert VTT to markdown, retrieve with qmd. No YouTube embeds.",
         "",
         "## Retrieval",
         "",
-        "Hybrid search: **fill intent, lex, vec, and hyde** by default (not pick one). Rerank is on unless `--no-rerank`.",
-        "`lex` = BM25. `vec` = embed paraphrase. `hyde` = embed a hypothetical transcript chunk. `intent` = find/avoid (rerank), not a fourth index.",
-        "Evidence is **raw** `qmd get` windows. Do not paraphrase what was said.",
+        "Always pass `-c` / `--collection`. Fill **intent, lex, vec, and hyde** (not one of them). Rerank on unless `--no-rerank`.",
+        "",
+        "- `lex` = BM25 (names, titles, rare phrases).",
+        "- `vec` = paraphrase to embed.",
+        "- `hyde` = hypothetical transcript paragraph to embed.",
+        "- `intent` = find/avoid for rerank; not a fourth index.",
+        "",
+        "Do **not** pipe query output through `head` or `tail`. Snippets are short; **always** `qmd get` the top hit and every other hit whose title matches before answering. Default window `:40`; expand if the idea continues.",
         "",
         "```bash",
         "ytqmd query -C <name> --intent \"...\" --lex \"...\" --vec \"...\" --hyde \"...\"",
         "qmd get 'qmd://<name>/<id>.md:<line>:40'",
-        "ytqmd meta -C <name> <id>   # views/likes/description sidecar",
+        "ytqmd meta -C <name> <id>",
         "```",
         "",
-        "Cite the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` above the quote.",
-        "Answer with this schema (null metrics if sidecar missing):",
+        "**Timestamp:** use the nearest `[> HH:MM:SS — https://youtu.be/<id>?t=<sec>]` **above** the quote (last marker with a smaller line number). Never a later marker. Copy `?t=` from that line.",
+        "Example: quote at line 178, markers at 169 (`?t=335`) and 210 (`?t=418`) → `?t=335`.",
+        "",
+        "ASR mangles names. Infer the proper noun in prose; keep the verbatim caption in YAML.",
+        "",
+        "**Evidence** (quotes / what was said): lead with verbatim `qmd get` lines, then YAML.",
+        "**Briefing** (grasp a topic): synthesis is OK **after** `qmd get`. YAML still required.",
+        "Do not invent speech. Video ids are case-sensitive.",
+        "",
+        "`results` lists every video you opened (typically 2–3), not only the winner:",
         "",
         "```yaml",
         "search:",
@@ -156,25 +128,57 @@ def write_skill(cfg: Config, target: Optional[str] = None) -> Path:
         "    deep_link: \"https://youtu.be/<id>?t=<sec>\"",
         "    timestamp: \"HH:MM:SS\"",
         "    qmd_ref: \"qmd://<name>/<id>.md:<line>:40\"",
-        "    quote: \"...\"",
+        "    quote: \"verbatim lines\"",
         "    views: null",
         "    likes: null",
         "    comments: null",
         "```",
         "",
+        "## Collections",
+        "",
+    ]
+
+    if not searchable:
+        lines.append("_No searchable collections (no markdown under `md_root`). Convert/ingest, then re-run `ytqmd install-skill`._")
+        lines.append("")
+    for coll, n in searchable:
+        exclude_mark = " (always pass `-c`)" if coll.exclude else ""
+        lines.append(f"- **{coll.name}** — {coll.description}{exclude_mark}")
+        lines.append(f"  - Indexed: {n}")
+        lines.append(f"  - Path: `{coll.path}`")
+        lines.append("")
+
+    lines.extend([
+        "## Add data (gated)",
+        "",
+        "Do **not** run fetch → convert → ingest in one shot. Stop after fetch and show the report.",
+        "",
+        "Ask **before** a channel fetch: `--all`, `--year YYYY`, `--after`/`--before`, and/or `--limit N`.",
+        "",
+        "```bash",
+        "ytqmd fetch https://www.youtube.com/@handle/videos --year 2026",
+        "ytqmd fetch https://youtu.be/<VIDEO_ID>",
+        "ytqmd convert --collection <name>",
+        "ytqmd ingest --collection <name>",
+        "```",
+        "",
+        "Missing captions: skip, or drop `{id}.en.vtt` into `transcripts/`. No auto-Whisper.",
+        "",
         "## Configuration",
         "",
-        "Config: `~/.config/ytqmd/config.toml` (override with `ytqmd --config`).",
-        "Corpus data lives under `data_root` (raw VTT) and `md_root` (converted markdown, defaults to `data_root`); neither is part of the yt-qmd repo.",
+        "Config: repo-local `config.toml` or `~/.config/ytqmd/config.toml`.",
+        "Corpus lives under `data_root` (VTT) and `md_root` (markdown); not in the git repo.",
         "",
     ])
+    return "\n".join(lines)
 
-    skill_content = "\n".join(lines)
 
+def write_skill(cfg: Config, target: Optional[str] = None) -> Path:
+    """Generate SKILL.md from config and install to a skills directory."""
     skill_dir = Path(target).expanduser() if target else Path.home() / ".hermes" / "skills" / "yt-qmd"
     skill_dir.mkdir(parents=True, exist_ok=True)
     skill_file = skill_dir / "SKILL.md"
-    skill_file.write_text(skill_content, encoding="utf-8")
+    skill_file.write_text(render_skill_markdown(cfg), encoding="utf-8")
     return skill_file
 
 
